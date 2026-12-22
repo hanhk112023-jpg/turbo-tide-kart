@@ -27,8 +27,10 @@ least want them, and a finish line under the Turbo Tide gantry.
   Trailing karts draw better gear.
 - Grass and sand drag you down; the road is where the speed is.
   Kart-to-kart contact is physical, and a star turns it into a weapon.
-- Live position, lap counter, race clock, standings, minimap and speed
-  are always on screen. `P` pauses, `R` restarts, `M` mutes.
+- Live position, lap counter, race clock with last/best lap splits,
+  standings, minimap and speed are always on screen. Driving against
+  the circuit flashes a wrong-way warning. `P` pauses, `R` restarts,
+  `M` mutes.
 - The podium and full classification with finish times close the race;
   first place takes the trophy.
 
