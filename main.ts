@@ -7,6 +7,7 @@ const SCHEMA_VERSION = "makefun.dossier.v1";
 const GAME_SLUG = "turbo-tide-kart";
 const GAME_TITLE = "Turbo Tide Kart";
 const GAME_TAGLINE = "Sunlit 8-kart coastal circuit racer with drift mini-turbos and lagoon power-ups.";
+const PINNED_GENERATED_AT = "1970-01-01T00:00:00.000Z";
 
 interface ImageEntry {
   id: string;
@@ -150,6 +151,10 @@ function parseImageDimensions(buf: Buffer, mimeType: string): { width: number | 
   return { width: null, height: null };
 }
 
+function compareDirentNames(a: fs.Dirent, b: fs.Dirent): number {
+  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+}
+
 function collectScreenshotFiles(entryDir: string): string[] {
   const seen = new Set<string>();
   const results: string[] = [];
@@ -158,7 +163,7 @@ function collectScreenshotFiles(entryDir: string): string[] {
     const absDir = path.join(entryDir, relDir);
     if (!fs.existsSync(absDir)) continue;
     try {
-      const entries = fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+      const entries = fs.readdirSync(absDir, { withFileTypes: true }).sort(compareDirentNames);
       for (const entry of entries) {
         if (!entry.isFile()) continue;
         const ext = path.extname(entry.name).toLowerCase();
@@ -176,7 +181,7 @@ function collectScreenshotFiles(entryDir: string): string[] {
 
   // Also check top-level cover/screenshot image files if present.
   try {
-    const rootEntries = fs.readdirSync(entryDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    const rootEntries = fs.readdirSync(entryDir, { withFileTypes: true }).sort(compareDirentNames);
     for (const entry of rootEntries) {
       if (!entry.isFile()) continue;
       const ext = path.extname(entry.name).toLowerCase();
@@ -333,7 +338,7 @@ function buildDossier(): number {
     schema: SCHEMA_VERSION,
     slug: GAME_SLUG,
     title: GAME_TITLE,
-    generatedAt: new Date().toISOString(),
+    generatedAt: PINNED_GENERATED_AT,
     cover,
     images,
     text: {
