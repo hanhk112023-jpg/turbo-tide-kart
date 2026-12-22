@@ -56,6 +56,12 @@ const PTS=[];
   }
 })();
 const NPTS=PTS.length;
+const MM_BOUNDS=(()=>{
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  for(const p of PTS){if(p.x<x0)x0=p.x;if(p.x>x1)x1=p.x;if(p.y<y0)y0=p.y;if(p.y>y1)y1=p.y;}
+  const pad=290;x0-=pad;x1+=pad;y0-=pad;y1+=pad;
+  return{cx:(x0+x1)/2,cy:(y0+y1)/2,span:Math.max(x1-x0,y1-y0)};
+})();
 function nearestIdx(x,y,hint){
   let best=hint,bd=1e18;
   for(let k=-40;k<=40;k++){
@@ -91,8 +97,10 @@ const RACERS=[
   {name:'BRUNO', body:'#118ab2',trim:'#ffd166',skin:'#8d5524'},
 ];
 const LAPS=3;
+const CONFETTI_COLORS=['#ffd166','#e63946','#06d6a0','#4cc9f0','#f72585','#ffffff','#ff9e00'];
 let karts=[],state='title',countT=0,raceT=0,finishOrder=[],msg='',msgT=0,shake=0,paused=false,muted=false;
 let lapStartT=0,lastLapT=0,bestLapT=0,wrongWay=false,wrongWayT=0;
+let confetti=[],doneTimer=0,finishFlash=0,confettiSpawnT=0;
 let cam={x:0,y:0,zoom:0.62};
 
 function gridKart(i){
@@ -101,7 +109,7 @@ function gridKart(i){
   const off=col===0?-85:85;
   return{x:p.x+p.nx*off,y:p.y+p.ny*off,ang:p.ang,vx:0,vy:0,idx,prog:idx-NPTS,lap:1,
     item:null,boost:0,star:0,spin:0,drift:0,driftDir:0,charge:0,finished:0,finishT:0,
-    skill:rr(0.86,0.985),lane:rr(-120,120),laneT:rr(2,6),itemT:rr(3,9),ai:i!==0,
+    skill:rr(0.86,0.985),band:1,lane:rr(-120,120),laneT:rr(2,6),itemT:rr(3,9),ai:i!==0,
     wheel:0,steerVis:0,...RACERS[i]};
 }
 function resetRace(){
@@ -111,6 +119,7 @@ function resetRace(){
   order.forEach((ki,slot)=>{Object.assign(karts[ki],spots[slot]);});
   resetBoxes();bananas=[];shells=[];particles=[];skids=[];finishOrder=[];raceT=0;msg='';paused=false;
   lapStartT=0;lastLapT=0;bestLapT=0;wrongWay=false;wrongWayT=0;
+  confetti=[];doneTimer=0;finishFlash=0;confettiSpawnT=0;
 }
 resetRace();
 
@@ -202,23 +211,99 @@ function spinOut(k){
   if(!k.ai){sfx.spin();shake=7;say('Spun out!');}
 }
 
+function spawnConfettiBurst(count){
+  for(let i=0;i<count;i++){
+    const side=i%2===0?0:1;
+    const x=side===0?rr(60,W*0.30):rr(W*0.70,W-60);
+    const y=rr(H*0.72,H*0.98);
+    const a=(side===0?-1.18:-1.96)+rr(-0.46,0.46);
+    const sp=rr(460,920);
+    confetti.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,w:rr(7,13),h:rr(4,8),
+      rot:rr(0,TAU),vrot:rr(-9,9),sway:rr(0,TAU),c:CONFETTI_COLORS[i%CONFETTI_COLORS.length],life:rr(2.2,4.4),age:0});
+  }
+}
+function spawnConfettiRain(count,scatterY){
+  for(let i=0;i<count;i++){
+    confetti.push({x:rr(0,W),y:scatterY?rr(-30,H):rr(-40,-8),vx:rr(-28,28),vy:rr(55,130),
+      w:rr(7,13),h:rr(4,8),rot:rr(0,TAU),vrot:rr(-5,5),sway:rr(0,TAU),
+      c:CONFETTI_COLORS[i%CONFETTI_COLORS.length],life:rr(5,9),age:0});
+  }
+}
+function triggerFinishCelebration(place){
+  finishFlash=place===1?0.85:0.5;
+  spawnConfettiBurst(place===1?110:70);
+  const s0=PTS[0];
+  for(const side of[-1,1]){
+    const fx=s0.x+s0.nx*side*(ROAD+36),fy=s0.y+s0.ny*side*(ROAD+36);
+    for(let i=0;i<26;i++){
+      const a=(i/26)*TAU+rr(-0.08,0.08),sp=rr(90,340);
+      particles.push({x:fx,y:fy,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rr(0.55,1.2),
+        c:CONFETTI_COLORS[i%CONFETTI_COLORS.length],s:rr(4,9)});
+    }
+  }
+}
+function stepConfetti(dt,podiumMode){
+  if(podiumMode){
+    const place=karts[0].finished||rankOf(karts[0]);
+    const cap=place===1?90:place<=3?55:28;
+    confettiSpawnT-=dt;
+    if(confettiSpawnT<=0&&confetti.length<cap){confettiSpawnT=place===1?0.09:0.18;spawnConfettiRain(place===1?3:2,false);}
+  }
+  confetti=confetti.filter(c=>{
+    c.age+=dt;
+    if(podiumMode){c.vy=lerp(c.vy,95,dt*1.5);c.vx=lerp(c.vx,Math.sin(c.age*2.6+c.sway)*38,dt*2.4);}
+    else{c.vy+=460*dt;c.vx*=Math.pow(0.45,dt);c.vx+=Math.sin(c.age*5.5+c.sway)*24*dt;}
+    c.x+=c.vx*dt;c.y+=c.vy*dt;c.rot+=c.vrot*dt;
+    return c.age<c.life&&c.y<H+24&&c.x>-40&&c.x<W+40;
+  });
+}
+function drawConfetti(){
+  if(!confetti.length)return;
+  for(const c of confetti){
+    const fade=c.age>c.life-0.6?clamp((c.life-c.age)/0.6,0,1):1;
+    ctx.save();ctx.globalAlpha=0.92*fade;
+    ctx.translate(c.x,c.y);ctx.rotate(c.rot);
+    ctx.scale(1,Math.cos(c.age*6+c.sway));
+    ctx.fillStyle=c.c;ctx.fillRect(-c.w/2,-c.h/2,c.w,c.h);
+    ctx.restore();
+  }
+}
+
 function totalProg(k){return (k.lap-1)*NPTS+k.prog;}
 function rankOf(k){return [...karts].sort((a,b)=>totalProg(b)-totalProg(a)).indexOf(k)+1;}
 function speedOf(k){return Math.hypot(k.vx,k.vy);}
 function driveAI(k,dt){
   k.laneT-=dt;if(k.laneT<=0){k.laneT=rr(2.5,6);k.lane=rr(-125,125);}
-  const look=Math.floor(26+speedOf(k)*0.045);
+  const spd=speedOf(k);
+  const look=Math.floor(26+spd*0.045);
   const p=PTS[(k.idx+look)%NPTS];
-  const tx=p.x+p.nx*k.lane,ty=p.y+p.ny*k.lane;
+  const curve=Math.max(PTS[(k.idx+20)%NPTS].curve,PTS[(k.idx+36)%NPTS].curve);
+  // Narrow the preferred lane on tighter bends and nudge gently around ahead bananas.
+  let targetLane=k.lane*(1-clamp(curve*1.2,0,0.45));
+  const fx=Math.cos(k.ang),fy=Math.sin(k.ang);
+  for(const b of bananas){
+    if(b.dead)continue;
+    const dx=b.x-k.x,dy=b.y-k.y,ahead=dx*fx+dy*fy;
+    if(ahead>35&&ahead<240){
+      const side=-dx*fy+dy*fx;
+      if(Math.abs(side)<62)targetLane+=(side>=0?-1:1)*85*(1-ahead/240);
+    }
+  }
+  targetLane=clamp(targetLane,-(ROAD-55),ROAD-55);
+  const tx=p.x+p.nx*targetLane,ty=p.y+p.ny*targetLane;
   const steer=clamp(angDiff(Math.atan2(ty-k.y,tx-k.x),k.ang)*2.4,-1,1);
-  const curve=PTS[(k.idx+30)%NPTS].curve;
-  const gap=totalProg(karts[0])-totalProg(k);
-  const band=clamp(1+gap*0.00006,0.94,1.07);
-  let target=640*k.skill*band*(1-clamp(curve*1.15,0,0.42));
+  // Smooth tanh rubber-banding avoids abrupt speed surges and eases catch-up near the finish.
+  const player=karts[0];
+  const gap=totalProg(player)-totalProg(k);
+  const endFade=(gap>0&&player.lap>=LAPS&&player.prog>NPTS*0.72)
+    ?lerp(1,0.45,clamp((player.prog-NPTS*0.72)/(NPTS*0.28),0,1)):1;
+  const rawBand=1+0.095*Math.tanh(gap/(NPTS*0.28))*endFade;
+  k.band=lerp(k.band,rawBand,1-Math.exp(-dt*1.4));
+  let target=640*k.skill*k.band*(1-clamp(curve*1.05,0,0.40));
   if(k.boost>0)target=920;
   k.itemT-=dt;
   if(k.item&&k.itemT<=0){k.itemT=rr(2.5,7);useItem(k);}
-  return{steer,gas:speedOf(k)<target?1:0,brake:speedOf(k)>target+130?1:0,drift:Math.abs(steer)>0.82&&speedOf(k)>430};
+  return{steer,gas:spd<target?1:0,brake:spd>target+130?1:0,drift:Math.abs(steer)>0.82&&spd>430};
 }
 function stepKart(k,dt){
   const inp=k.ai?driveAI(k,dt):{
@@ -266,8 +351,8 @@ function stepKart(k,dt){
   if(k.prog>=NPTS){k.prog-=NPTS;k.lap++;
     if(!k.ai&&raceT>5){lastLapT=raceT-lapStartT;if(!bestLapT||lastLapT<bestLapT)bestLapT=lastLapT;lapStartT=raceT;}
     if(k.lap>LAPS&&!k.finished){k.finished=finishOrder.length+1;k.finishT=raceT;finishOrder.push(k);
-      if(!k.ai){sfx.fin();say('Finished '+ordinal(k.finished)+'!');}
-      if(k===karts[0]||finishOrder.length>=8)setTimeout(()=>{if(state==='race')state='done';},k===karts[0]?1600:400);}
+      if(!k.ai){sfx.fin();say(k.finished===1?'🏆 Champion! 1st Place!':'Finished '+ordinal(k.finished)+'!');triggerFinishCelebration(k.finished);doneTimer=2.2;}
+      else if(finishOrder.length>=8&&doneTimer<=0)doneTimer=0.4;}
     else if(!k.ai&&k.lap<=LAPS){sfx.lap();say(k.lap===LAPS?'Final lap!':'Lap '+k.lap+' / '+LAPS);}
   }
   if(k.drift&&spd>330)skids.push({x:k.x-Math.cos(k.ang)*20,y:k.y-Math.sin(k.ang)*20,a:k.ang,life:5});
@@ -288,8 +373,12 @@ function step(dt){
     if(countT<=0){state='race';raceT=0;sfx.go();say('GO!');}
     updateCam(dt);return;
   }
+  if(state==='done'){finishFlash=Math.max(0,finishFlash-dt*1.4);stepConfetti(dt,true);return;}
   if(state!=='race'||paused)return;
   raceT+=dt;music(dt);
+  if(doneTimer>0){doneTimer-=dt;if(doneTimer<=0){doneTimer=0;state='done';if(engGain)engGain.gain.value=0;return;}}
+  finishFlash=Math.max(0,finishFlash-dt*1.4);
+  stepConfetti(dt,false);
   for(const k of karts)if(!k.finished||speedOf(k)>40)stepKart(k,dt);
   // Wrong-way guard: heading against the centreline tangent at speed for a
   // sustained moment (not a spin or a drift) flashes a banner in the HUD.
@@ -534,7 +623,7 @@ function drawHUD(now){
     ctx.fillStyle=k.body;ctx.beginPath();ctx.arc(46,y,9,0,TAU);ctx.fill();
     text((i+1)+'. '+k.name+(k.finished?' ✓':''),64,y,18,k===p?'#ffd166':'#e8ecff','left');
   });
-  drawMinimap();
+  drawMinimap(now);
   if(msgT>0)text(msg,W/2,150,40,'#ffd166');
   if(paused){ctx.fillStyle='rgba(10,6,28,0.55)';ctx.fillRect(0,0,W,H);text('PAUSED — P to resume',W/2,H/2,44,'#ffffff');}
   text('WASD/arrows drive · SPACE drift · X item · P pause · M mute',W/2,H-18,16,'rgba(255,255,255,0.75)');
@@ -556,15 +645,40 @@ function drawItemIcon(it,x,y,now){
     ctx.fillStyle='#22223b';ctx.beginPath();ctx.arc(-8,-3,3.4,0,TAU);ctx.arc(8,-3,3.4,0,TAU);ctx.fill();}
   ctx.restore();
 }
-function drawMinimap(){
+function drawMinimap(now){
   const mx=34,my=150,mw=196,mh=196;
-  ctx.fillStyle='rgba(18,12,38,0.55)';rr2(mx-10,my-10,mw+20,mh+20,16);ctx.fill();
-  const px=x=>mx+(x+2150)/4300*mw, py=y=>my+(y+1900)/3800*mh;
+  ctx.fillStyle='rgba(18,12,38,0.62)';rr2(mx-10,my-10,mw+20,mh+20,16);ctx.fill();
+  ctx.lineWidth=2;ctx.strokeStyle='rgba(255,255,255,0.16)';rr2(mx-10,my-10,mw+20,mh+20,16);ctx.stroke();
+  const px=x=>mx+mw/2+(x-MM_BOUNDS.cx)/MM_BOUNDS.span*mw;
+  const py=y=>my+mh/2+(y-MM_BOUNDS.cy)/MM_BOUNDS.span*mh;
+  ctx.lineJoin='round';
   ctx.beginPath();for(let i=0;i<=NPTS;i+=6){const p=PTS[i%NPTS];i===0?ctx.moveTo(px(p.x),py(p.y)):ctx.lineTo(px(p.x),py(p.y));}ctx.closePath();
   ctx.strokeStyle='rgba(255,255,255,0.9)';ctx.lineWidth=7;ctx.stroke();
   ctx.strokeStyle='#3d405b';ctx.lineWidth=4;ctx.stroke();
-  for(const k of karts){ctx.fillStyle=k.body;ctx.beginPath();ctx.arc(px(k.x),py(k.y),k.ai?5:8,0,TAU);ctx.fill();
-    if(!k.ai){ctx.lineWidth=2.5;ctx.strokeStyle='#ffd166';ctx.stroke();}}
+  // Start/finish checkered tick aligned perpendicular to the track direction.
+  const s0=PTS[0],sx=px(s0.x),sy=py(s0.y);
+  ctx.save();ctx.translate(sx,sy);ctx.rotate(s0.ang);
+  for(let i=0;i<4;i++){ctx.fillStyle=i%2?'#e63946':'#ffffff';ctx.fillRect(-3,-10+i*5,6,5);}
+  ctx.restore();
+  // Active homing shells shown as small pulsing blips.
+  for(const s of shells){
+    ctx.fillStyle=Math.floor(now/120)%2?'#4cc9f0':'#2a9d8f';
+    ctx.beginPath();ctx.arc(px(s.x),py(s.y),3,0,TAU);ctx.fill();
+  }
+  // Draw rivals first so the player's directional marker always stays on top.
+  for(const k of karts){
+    if(!k.ai)continue;
+    ctx.fillStyle=k.body;ctx.beginPath();ctx.arc(px(k.x),py(k.y),4.8,0,TAU);ctx.fill();
+    ctx.lineWidth=1.4;ctx.strokeStyle='rgba(15,10,30,0.85)';ctx.stroke();
+  }
+  const p=karts[0],ux=px(p.x),uy=py(p.y);
+  const pulse=8+Math.sin(now*0.008)*2.4;
+  ctx.strokeStyle='rgba(255,209,102,0.5)';ctx.lineWidth=2;
+  ctx.beginPath();ctx.arc(ux,uy,pulse,0,TAU);ctx.stroke();
+  ctx.save();ctx.translate(ux,uy);ctx.rotate(p.ang);
+  ctx.fillStyle=p.body;ctx.strokeStyle='#ffd166';ctx.lineWidth=2.2;
+  ctx.beginPath();ctx.moveTo(9,0);ctx.lineTo(-6,-6.5);ctx.lineTo(-3.2,0);ctx.lineTo(-6,6.5);ctx.closePath();
+  ctx.fill();ctx.stroke();ctx.restore();
 }
 function panel(x,y,w,h){ctx.fillStyle='rgba(18,12,38,0.78)';rr2(x,y,w,h,22);ctx.fill();
   ctx.lineWidth=3;ctx.strokeStyle='rgba(255,209,102,0.65)';rr2(x,y,w,h,22);ctx.stroke();}
@@ -623,10 +737,16 @@ function drawKartAt(k,now){ // drawKart in local coords (k.x/k.y already 0)
 }
 function draw(now){
   drawWorld(now);
+  if(finishFlash>0){
+    const fg=ctx.createRadialGradient(W/2,H/2,H*0.18,W/2,H/2,H*0.92);
+    fg.addColorStop(0,'rgba(255,235,160,'+(finishFlash*0.26).toFixed(3)+')');
+    fg.addColorStop(1,'rgba(255,209,102,'+(finishFlash*0.10).toFixed(3)+')');
+    ctx.fillStyle=fg;ctx.fillRect(0,0,W,H);
+  }
   if(state==='title')drawTitle(now);
   else if(state==='count'){drawHUD(now);drawCount(now);}
-  else if(state==='race')drawHUD(now);
-  else if(state==='done')drawDone(now);
+  else if(state==='race'){drawHUD(now);drawConfetti();}
+  else if(state==='done'){drawDone(now);drawConfetti();}
 }
 
 /* ---------------- screenshot staging ---------------- */
@@ -659,6 +779,7 @@ function stageShot(){
     const order=[0,1,4,2,6,3,7,5];
     order.forEach((ki,i)=>{karts[ki].finished=i+1;karts[ki].finishT=181.2+i*2.7;karts[ki].lap=LAPS+1;});
     finishOrder=order.map(i=>karts[i]);
+    spawnConfettiRain(70,true);
     cam.x=PTS[0].x;cam.y=PTS[0].y;cam.zoom=0.55;
   }
   draw(1200);
