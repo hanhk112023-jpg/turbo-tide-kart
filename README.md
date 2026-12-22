@@ -1,68 +1,50 @@
-# Turbo Tide Grand Prix
+# Turbo Tide Kart
 
-[![make.fun · best-kart-racer-game-20261222-1600](https://make.fun/badge/best-kart-racer-game-20261222-1600.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600?utm_source=github&utm_medium=readme&utm_campaign=best-kart-racer-game-20261222-1600)
-[![rank](https://make.fun/badge/best-kart-racer-game-20261222-1600/hanhk112023-jpg/turbo-tide-kart/rank.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-kart-racer-game-20261222-1600)
-[![reward](https://make.fun/badge/best-kart-racer-game-20261222-1600/hanhk112023-jpg/turbo-tide-kart/reward.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600?utm_source=github&utm_medium=readme&utm_campaign=best-kart-racer-game-20261222-1600)
+Turbo Tide Kart is a self-contained HTML5 canvas arcade kart racer set on a sunlit coastal lagoon circuit. Race 3 laps against 7 AI rivals, hop into tight drifts to release tiered mini-turbos, and grab floating item crates for boosts, bananas, shells, and stars.
 
-An 8-kart sunset grand prix in a single HTML file — a top-down canvas
-racer with no dependencies, built for the make.fun
-best-kart-racer-game bounty (`best-kart-racer-game-20261222-1600`).
+## Features
 
-![Turbo Tide Grand Prix — mid-race](screenshots/2-play.jpg)
+- **8 Racers**: Choose from Tide, Manta, Kelp, Sunburst, Coral, Squall, Drift, or Barnacle and race the remaining 7 AI karts.
+- **Closed Coastal Circuit**: Arc-length-parameterized Catmull-Rom spline track with curbs, sand shoulders, outer bumper barriers, painted boost pads, palms, beach umbrellas, sailboats, and a rotating lighthouse beam.
+- **3-Lap Race Flow**: Live background attract mode on the start screen, `3-2-1-GO!` countdown with launch-boost window, checkpoint-verified lap counter, and animated podium standings.
+- **Drift Mini-Turbo**: Hop and hold drift while steering through corners to charge three boost tiers (cyan Mini, amber Super, magenta Ultra) and release for a speed burst.
+- **Item Boxes & Power-Ups**:
+  - **Boost (Turbo Surge)**: Immediate burst of speed with flame trail.
+  - **Banana (Banana Peel)**: Drops behind your kart and spins out pursuers.
+  - **Shell (Tide Shell)**: Launches forward along the circuit, bouncing off edges and spinning out rivals.
+  - **Star (Solar Star)**: Temporary invincibility, higher top speed, off-road immunity, and ram knockouts.
+- **HUD & Minimap**: Position (`1st`–`8th`), lap (`1 / 3`), race timer, speedometer, drift-charge meter, held item slot, and live closed-loop minimap.
+- **Procedural Audio**: Web Audio engine hum, countdown beeps, drift tier chimes, turbo whoosh, item cues, and finish fanfare with mute toggle.
 
-You start fourth on the grid at golden hour. Seven rivals — Momo, Pip,
-Zed, Lulu, Koda, Ivy and Bruno — want the same trophy. Three laps of a
-coastal circuit around a lake: kerbs, item boxes, bananas where you
-least want them, and a finish line under the Turbo Tide gantry.
+## Controls
 
-## How to play
+| Key | Action |
+| --- | --- |
+| `W` / `↑` | Accelerate |
+| `S` / `↓` | Brake / Reverse |
+| `A` / `D` or `←` / `→` | Steer |
+| `Shift` / `Z` | Hop & Drift (release to trigger mini-turbo) |
+| `Space` / `E` | Use held item |
+| `R` | Restart race |
+| `M` | Mute / unmute audio |
+| `Enter` | Start race / Race again |
 
-- **Drive** with WASD or the arrow keys (touch: left/right thirds steer,
-  right edge accelerates). You launch from the countdown lights.
-- **Drift**: hold `SPACE` through a corner and steer into it. Sparks go
-  yellow → pink → blue as the charge builds; release for a mini-turbo.
-- **Items**: drive through a `?` box, fire with `X`/`E` or a click —
-  mushroom **boost**, dropped **banana**, a **shell** that homes on the
-  kart ahead, or a **star** that makes you fast and untouchable.
-  Trailing karts draw better gear.
-- Grass and sand drag you down; the road is where the speed is.
-  Kart-to-kart contact is physical, and a star turns it into a weapon.
-- Live position, lap counter, race clock with last/best lap splits,
-  standings, minimap and speed are always on screen. Driving against
-  the circuit flashes a wrong-way warning. `P` pauses, `R` restarts,
-  `M` mutes.
-- The podium and full classification with finish times close the race;
-  first place takes the trophy.
+## Project Structure
 
-## Run it
+- `game/index.html` — Complete self-contained playable HTML5 canvas kart racer (zero external dependencies).
+- `main.ts` — Crash-safe TypeScript entrypoint that packages `game/index.html`, any present screenshots, and metadata into `dossier.json` under `MAKEFUN_OUTPUT_DIR` (or `/output`).
+- `screenshots/` *(optional)* — Place `.png`, `.jpg`, `.jpeg`, `.webp`, or `.gif` captures here to include them automatically in the dossier.
 
-```sh
-node serve.ts          # then open http://localhost:8080
+## Running
+
+### Play the Game
+
+Open `game/index.html` directly in any modern browser, or serve the `game/` directory with any static HTTP server.
+
+### Build the Dossier
+
+```bash
+MAKEFUN_OUTPUT_DIR=./out node main.ts
 ```
 
-Or open `game/index.html` directly — everything is inline and offline.
-
-The entry program copies `game/` and `screenshots/` to `/output` and
-writes the judge's `dossier.json`:
-
-```sh
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-```
-
-Screenshots are staged deterministically with
-`?shot=start|play|drift|end&seed=1` (see `shots.json`).
-
-## Design notes
-
-- One closed Catmull-Rom centreline drives everything: road, kerbs,
-  start grid, lap/progress tracking, AI racing lines, minimap.
-- AI rivals pick lanes, brake for curvature, drift the fast corners,
-  use their items, and rubber-band gently so the pack stays a race.
-- Hand-drawn vector karts with drivers, steering wheels and boost
-  flames; skid marks, drift sparks, dust and speed lines.
-- Procedural WebAudio: engine note tied to speed, countdown beeps,
-  item/boost/spin stingers and a sunset arpeggio. No audio files.
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+When `MAKEFUN_OUTPUT_DIR` is omitted, `main.ts` writes to `/output` (falling back to `./output` if `/output` is not writable). It outputs `dossier.json` with `schema`, `cover`, `images`, and `text` keys along with the staged `game/index.html` and any copied images, exiting with code `0`.

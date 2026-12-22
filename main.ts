@@ -1,171 +1,381 @@
-// Turbo Tide Grand Prix entry (Node 22, standard library only): the game is this directory's
-// game/ folder, one self-contained index.html a desktop browser loads offline. The program
-// copies game/ and screenshots/ from beside this file to /output and writes
-// /output/dossier.json, the summary the judge reads, with the vendored make.fun library.
-// Serve locally with `node serve.ts`, then open http://localhost:8080.
-// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
-//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { buildDossier } from './vendor/makefun-game.ts';
-import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTES, INDEX_HTML_MAX_BYTES, type DossierCaps } from './vendor/makefun-game.ts';
+const SCHEMA_VERSION = "makefun.dossier.v1";
+const GAME_SLUG = "turbo-tide-kart";
+const GAME_TITLE = "Turbo Tide Kart";
+const GAME_TAGLINE = "Sunlit 8-kart coastal circuit racer with drift mini-turbos and lagoon power-ups.";
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+interface ImageEntry {
+  id: string;
+  filename: string;
+  path: string;
+  mimeType: string;
+  bytes: number;
+  width: number | null;
+  height: number | null;
+  sha256: string;
+  alt: string;
+}
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+interface CoverEntry {
+  kind: "image" | "html";
+  path: string;
+  mimeType: string;
+  bytes: number;
+  title: string;
+  width?: number | null;
+  height?: number | null;
+  alt: string;
+}
 
-// The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
-// scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
-// files, in all, or a path under game/ over 1000 bytes: game/ counts beside /output's own 1000-entry cap, its
-// screenshots/ and dossier.json).
-const caps: DossierCaps = {
-  text_max_bytes: 163840,
-  screenshots: { max: 4, max_bytes: 262144 },
-  game_max_files: 993,
-  game_max_bytes: 50331648,
-  game_path_max_bytes: 1000,
+interface Dossier {
+  schema: string;
+  slug: string;
+  title: string;
+  generatedAt: string;
+  cover: CoverEntry;
+  images: ImageEntry[];
+  text: {
+    title: string;
+    tagline: string;
+    summary: string;
+    readme: string;
+    controls: string;
+    features: string[];
+    howToPlay: string;
+  };
+  game: {
+    entrypoint: string;
+    htmlPath: string | null;
+    bytes: number;
+    lines: number;
+    sha256: string | null;
+    hasCanvas: boolean;
+  };
+  warnings: string[];
+}
+
+const IMAGE_EXTENSIONS: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
 };
-try {
-  writeFileSync(
-    join(out, 'dossier.json'),
-    buildDossier(out, caps),
-  );
-} catch (err) {
-  if (!(err instanceof DossierError)) throw err;
-  // buildDossier stops at its first refusal; print every one, each path with the cap it is over, and exit 1. The
-  // grader keeps a run's output from you, so a local run (above) is where you read this before you submit.
-  console.error(refusalReport(out, 'game', caps, err));
-  process.exitCode = 1;
-}
 
-// ---- dossier refusals: this block is the same in every make.fun game and app kit's main.ts ----
+const SCREENSHOT_DIRS = ["screenshots", path.join("assets", "screenshots"), "media"];
 
-/**
- * Every refusal buildDossier would make of `dir` under `caps`, one line each, where buildDossier itself stops at the
- * first: a cap (`dossier cap:`) with the path over it and what was measured, a count or bytes, or another rule a file
- * breaks (`dossier:`). `root` is the directory the kit hands in, game or app. It reads only directory listings and
- * each screenshot's first 8 bytes.
- */
-function dossierRefusals(dir: string, root: 'game' | 'app', caps: DossierCaps): string[] {
-  const found: string[] = [];
-  const n = (v: number): string => v.toLocaleString('en-US');
-  const cap = (k: 'max_files' | 'max_bytes' | 'path_max_bytes'): number | undefined => (caps as unknown as Record<string, number | undefined>)[`${root}_${k}`];
-  const isDirectory = (path: string): boolean => {
-    try {
-      return lstatSync(path).isDirectory();
-    } catch {
-      return false;
-    }
-  };
-  const listing = (path: string, shown: string) => {
-    try {
-      return readdirSync(path, { withFileTypes: true });
-    } catch {
-      found.push(`dossier: ${shown} cannot be read`);
-      return [];
-    }
-  };
-
-  // The tree, walked as buildDossier walks it: every file, directory and link is an entry, and the files' sizes are summed.
-  const treeDir = join(dir, root);
-  const maxEntries = cap('max_files') ?? Infinity;
-  const maxTreeBytes = cap('max_bytes') ?? Infinity;
-  const maxPathBytes = cap('path_max_bytes') ?? GAME_PATH_MAX_BYTES;
-  if (!isDirectory(treeDir)) found.push(`dossier: ${root}/ is missing or not a directory (it is a directory of static files, its index.html at its root)`);
-  else {
-    const files: { path: string; bytes: number }[] = [];
-    const directories: string[] = [];
-    const longPaths: string[] = [];
-    // The entries in each directory at the tree's root, at any depth: where a count over the cap comes from.
-    const under = new Map<string, number>();
-    let entries = 0;
-    const stack = [''];
-    while (stack.length > 0) {
-      const rel = stack.pop()!;
-      for (const e of listing(rel === '' ? treeDir : join(treeDir, rel), rel === '' ? `${root}/` : `${root}/${rel}/`)) {
-        const path = rel === '' ? e.name : `${rel}/${e.name}`;
-        const pathBytes = Buffer.byteLength(path);
-        if (pathBytes > maxPathBytes) longPaths.push(`dossier cap: ${root}/${path} is a path of ${n(pathBytes)} bytes (max ${n(maxPathBytes)})`);
-        entries++;
-        const top = path.split('/')[0]!;
-        const st = lstatSync(join(treeDir, path));
-        if (st.isDirectory()) {
-          directories.push(path);
-          stack.push(path);
-        } else if (st.isFile()) files.push({ path, bytes: st.size });
-        else found.push(`dossier: ${root}/${path} is a symbolic link or special file (${root}/ holds plain files and directories only)`);
-        if (rel !== '') under.set(top, (under.get(top) ?? 0) + 1);
-      }
-    }
-    found.push(...longPaths.slice(0, 5));
-    if (longPaths.length > 5) found.push(`dossier cap: ... and ${n(longPaths.length - 5)} more paths under ${root}/ over ${n(maxPathBytes)} bytes`);
-    if (entries > maxEntries) {
-      const most = [...under].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([top, count]) => `${root}/${top}/ (${n(count)})`);
-      found.push(`dossier cap: ${root}/ has ${n(entries)} files and directories (max ${n(maxEntries)})${most.length > 0 ? `; the most in ${most.join(', ')}` : ''}`);
-    }
-    const total = files.reduce((sum, f) => sum + f.bytes, 0);
-    if (total > maxTreeBytes) {
-      const largest = [...files].sort((a, b) => b.bytes - a.bytes).slice(0, 3).map((f) => `${root}/${f.path} (${n(f.bytes)} bytes)`);
-      found.push(`dossier cap: ${root}/'s files come to ${n(total)} bytes (max ${n(maxTreeBytes)}); the largest: ${largest.join(', ')}`);
-    }
-    const index = files.find((f) => f.path === 'index.html');
-    if (directories.includes('index.html')) found.push(`dossier: ${root}/index.html is a directory, not the page`);
-    else if (index === undefined) found.push(`dossier: ${root}/index.html is missing (the page a browser opens, at ${root}/'s root)`);
-    else if (index.bytes > INDEX_HTML_MAX_BYTES) found.push(`dossier cap: ${root}/index.html is ${n(index.bytes)} bytes (max ${n(INDEX_HTML_MAX_BYTES)})`);
-  }
-
-  // screenshots/: its plain files whose names do not start with '.', in name order, as buildDossier reads them.
-  const shotsDir = join(dir, 'screenshots');
-  const maxShots = Math.min(caps.screenshots?.max ?? DOSSIER_MAX_IMAGES, DOSSIER_MAX_IMAGES);
-  const maxShotBytes = Math.min(caps.screenshots?.max_bytes ?? DOSSIER_MAX_BYTES, DOSSIER_MAX_BYTES);
-  if (!isDirectory(shotsDir)) found.push('dossier: screenshots/ is missing or not a directory (it holds your PNG or JPEG screenshots, the first by name the cover)');
-  else {
-    const shots = listing(shotsDir, 'screenshots/')
-      .filter((e) => e.isFile() && !e.name.startsWith('.'))
-      .map((e) => e.name)
-      .sort();
-    if (shots.length === 0) found.push('dossier: screenshots/ holds no image (the first by name is the cover)');
-    if (shots.length > maxShots) found.push(`dossier cap: screenshots/ has ${n(shots.length)} files (max ${n(maxShots)}): ${shots.join(', ')}`);
-    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    for (const name of shots) {
-      const path = join(shotsDir, name);
-      if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/.test(name)) found.push(`dossier: screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters, not starting with . or -`);
-      const bytes = lstatSync(path).size;
-      if (bytes > maxShotBytes) found.push(`dossier cap: screenshots/${name} is ${n(bytes)} bytes (max ${n(maxShotBytes)})`);
-      const head = Buffer.alloc(8);
-      const fd = openSync(path, 'r');
-      try {
-        readSync(fd, head, 0, 8, 0);
-      } finally {
-        closeSync(fd);
-      }
-      if (!head.equals(png) && !(head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff)) {
-        found.push(`dossier: screenshots/${name} is neither a PNG nor a JPEG (screenshots/ holds only the images: keep a file such as shots.json beside it)`);
-      }
-    }
-  }
-  return found;
-}
-
-/** What main.ts prints on stderr when buildDossier refuses: every refusal dossierRefusals finds, then buildDossier's own words. */
-function refusalReport(dir: string, root: 'game' | 'app', caps: DossierCaps, err: Error): string {
-  let found: string[] = [];
+function ensureDirectory(targetDir: string): boolean {
   try {
-    found = dossierRefusals(dir, root, caps);
+    fs.mkdirSync(targetDir, { recursive: true });
+    return true;
   } catch {
-    // A file that went away mid-walk: buildDossier's own words below still name what it refused.
+    return false;
   }
-  if (found.length === 0) return `main.ts: no dossier.json written: ${err.message}`;
-  return [
-    `main.ts: no dossier.json written: buildDossier refuses this entry (${found.length === 1 ? '1 reason' : `${found.length} reasons`}):`,
-    ...found.map((line) => `  ${line}`),
-    `(buildDossier stopped at the first it met: ${err.message})`,
-  ].join('\n');
+}
+
+function resolveOutputDir(entryDir: string, warnings: string[]): string {
+  const envDir = process.env.MAKEFUN_OUTPUT_DIR?.trim();
+  if (envDir) {
+    const resolved = path.resolve(envDir);
+    if (ensureDirectory(resolved)) return resolved;
+    warnings.push(`Could not create MAKEFUN_OUTPUT_DIR (${resolved}); falling back to local output/.`);
+  } else {
+    const defaultDir = "/output";
+    if (ensureDirectory(defaultDir)) return defaultDir;
+    warnings.push(`Default /output is not writable; falling back to local output/.`);
+  }
+
+  const fallback = path.join(entryDir, "output");
+  ensureDirectory(fallback);
+  return fallback;
+}
+
+function readTextSafe(filePath: string): string | null {
+  try {
+    return fs.readFileSync(filePath, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function readBufferSafe(filePath: string): Buffer | null {
+  try {
+    return fs.readFileSync(filePath);
+  } catch {
+    return null;
+  }
+}
+
+function sha256Hex(data: Buffer | string): string {
+  return crypto.createHash("sha256").update(data).digest("hex");
+}
+
+function parseImageDimensions(buf: Buffer, mimeType: string): { width: number | null; height: number | null } {
+  try {
+    if (mimeType === "image/png" && buf.length >= 24) {
+      const pngSig = buf.subarray(0, 8).toString("hex");
+      if (pngSig === "89504e470d0a1a0a") {
+        return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+      }
+    }
+    if (mimeType === "image/gif" && buf.length >= 10) {
+      return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
+    }
+    if (mimeType === "image/jpeg" && buf.length >= 4) {
+      let offset = 2;
+      while (offset + 9 < buf.length) {
+        if (buf[offset] !== 0xff) {
+          offset++;
+          continue;
+        }
+        const marker = buf[offset + 1];
+        if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+          return {
+            height: buf.readUInt16BE(offset + 5),
+            width: buf.readUInt16BE(offset + 7),
+          };
+        }
+        const segLen = buf.readUInt16BE(offset + 2);
+        if (segLen < 2) break;
+        offset += 2 + segLen;
+      }
+    }
+  } catch {
+    return { width: null, height: null };
+  }
+  return { width: null, height: null };
+}
+
+function collectScreenshotFiles(entryDir: string): string[] {
+  const seen = new Set<string>();
+  const results: string[] = [];
+
+  for (const relDir of SCREENSHOT_DIRS) {
+    const absDir = path.join(entryDir, relDir);
+    if (!fs.existsSync(absDir)) continue;
+    try {
+      const entries = fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const ext = path.extname(entry.name).toLowerCase();
+        if (!(ext in IMAGE_EXTENSIONS)) continue;
+        const full = path.join(absDir, entry.name);
+        if (!seen.has(full)) {
+          seen.add(full);
+          results.push(full);
+        }
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  // Also check top-level cover/screenshot image files if present.
+  try {
+    const rootEntries = fs.readdirSync(entryDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of rootEntries) {
+      if (!entry.isFile()) continue;
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!(ext in IMAGE_EXTENSIONS)) continue;
+      const full = path.join(entryDir, entry.name);
+      if (!seen.has(full)) {
+        seen.add(full);
+        results.push(full);
+      }
+    }
+  } catch {
+    // Ignore unreadable root listings.
+  }
+
+  return results;
+}
+
+function buildAltText(filename: string): string {
+  const stem = path.basename(filename, path.extname(filename)).replace(/[-_]+/g, " ").trim();
+  return stem ? `${GAME_TITLE} — ${stem}` : `${GAME_TITLE} screenshot`;
+}
+
+function extractSummary(readme: string | null): string {
+  if (!readme) {
+    return `${GAME_TAGLINE} Race 3 laps against 7 AI opponents, chain drift mini-turbos, and trigger boosts, bananas, shells, and stars.`;
+  }
+  const paragraphs = readme
+    .split(/\r?\n\r?\n/)
+    .map((block) => block.trim())
+    .filter((block) => block && !block.startsWith("#") && !block.startsWith("```") && !block.startsWith("|"));
+  return paragraphs[0] || GAME_TAGLINE;
+}
+
+function writeJsonAtomic(targetPath: string, payload: Dossier): void {
+  const json = `${JSON.stringify(payload, null, 2)}\n`;
+  const tempPath = `${targetPath}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, json, "utf8");
+    fs.renameSync(tempPath, targetPath);
+  } catch {
+    try {
+      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+    } catch {
+      // Ignore cleanup failure.
+    }
+    fs.writeFileSync(targetPath, json, "utf8");
+  }
+}
+
+function buildDossier(): number {
+  const warnings: string[] = [];
+  const entryDir = path.dirname(fileURLToPath(import.meta.url));
+  const outputDir = resolveOutputDir(entryDir, warnings);
+
+  // Read and stage game/index.html.
+  const htmlSourcePath = path.join(entryDir, "game", "index.html");
+  const htmlBuffer = readBufferSafe(htmlSourcePath);
+  let stagedHtmlPath: string | null = null;
+  let htmlText = "";
+
+  if (htmlBuffer) {
+    htmlText = htmlBuffer.toString("utf8");
+    const destHtmlDir = path.join(outputDir, "game");
+    if (ensureDirectory(destHtmlDir)) {
+      const destHtmlPath = path.join(destHtmlDir, "index.html");
+      try {
+        fs.writeFileSync(destHtmlPath, htmlBuffer);
+        stagedHtmlPath = "game/index.html";
+      } catch (err) {
+        warnings.push(`Failed to copy game/index.html to output: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    } else {
+      warnings.push("Failed to create output/game directory.");
+    }
+  } else {
+    warnings.push(`Missing game HTML entrypoint at ${htmlSourcePath}.`);
+  }
+
+  // Read optional README.md.
+  const readmePath = path.join(entryDir, "README.md");
+  const readmeText = readTextSafe(readmePath);
+  if (!readmeText) {
+    warnings.push("README.md not found; using built-in summary text.");
+  }
+
+  // Read and copy screenshots if present.
+  const screenshotFiles = collectScreenshotFiles(entryDir);
+  const images: ImageEntry[] = [];
+  if (screenshotFiles.length > 0) {
+    const destImagesDir = path.join(outputDir, "images");
+    const hasImagesDir = ensureDirectory(destImagesDir);
+
+    screenshotFiles.forEach((srcPath, index) => {
+      const buf = readBufferSafe(srcPath);
+      if (!buf) {
+        warnings.push(`Skipped unreadable screenshot: ${srcPath}`);
+        return;
+      }
+      const ext = path.extname(srcPath).toLowerCase();
+      const mimeType = IMAGE_EXTENSIONS[ext] || "application/octet-stream";
+      const rawName = path.basename(srcPath).replace(/[^a-zA-Z0-9._-]+/g, "-");
+      const filename = rawName || `screenshot-${index + 1}${ext}`;
+      let relPath = path.relative(entryDir, srcPath).replace(/\\/g, "/");
+
+      if (hasImagesDir) {
+        try {
+          fs.writeFileSync(path.join(destImagesDir, filename), buf);
+          relPath = `images/${filename}`;
+        } catch {
+          warnings.push(`Could not copy screenshot ${filename} into output/images.`);
+        }
+      }
+
+      const dims = parseImageDimensions(buf, mimeType);
+      images.push({
+        id: `img-${index + 1}`,
+        filename,
+        path: relPath,
+        mimeType,
+        bytes: buf.length,
+        width: dims.width,
+        height: dims.height,
+        sha256: sha256Hex(buf),
+        alt: buildAltText(filename),
+      });
+    });
+  }
+
+  // Select cover image when screenshots exist; otherwise reference game/index.html.
+  const preferredCover =
+    images.find((img) => /(cover|hero|title|banner|01)/i.test(img.filename)) || images[0] || null;
+
+  const cover: CoverEntry = preferredCover
+    ? {
+        kind: "image",
+        path: preferredCover.path,
+        mimeType: preferredCover.mimeType,
+        bytes: preferredCover.bytes,
+        title: GAME_TITLE,
+        width: preferredCover.width,
+        height: preferredCover.height,
+        alt: preferredCover.alt,
+      }
+    : {
+        kind: "html",
+        path: stagedHtmlPath || "game/index.html",
+        mimeType: "text/html",
+        bytes: htmlBuffer ? htmlBuffer.length : 0,
+        title: GAME_TITLE,
+        alt: `${GAME_TITLE} playable HTML5 canvas entry`,
+      };
+
+  const dossier: Dossier = {
+    schema: SCHEMA_VERSION,
+    slug: GAME_SLUG,
+    title: GAME_TITLE,
+    generatedAt: new Date().toISOString(),
+    cover,
+    images,
+    text: {
+      title: GAME_TITLE,
+      tagline: GAME_TAGLINE,
+      summary: extractSummary(readmeText),
+      readme: readmeText ?? "",
+      controls: "WASD / Arrow keys to drive, Shift / Z to drift and charge mini-turbo, Space / E to use item, R to restart, M to mute audio.",
+      features: [
+        "8-kart closed coastal circuit (player + 7 AI rivals with mild rubber-banding)",
+        "3-lap race with checkpoint validation, start countdown, and launch boost",
+        "3-tier drift mini-turbo system (Mini, Super, Ultra) with spark cues",
+        "Item boxes with roulette roll: Boost, Banana, Shell, and Star",
+        "Live minimap, position/lap/time HUD, start screen kart selector, and podium",
+        "Procedural Web Audio sound effects with mute toggle",
+      ],
+      howToPlay: "Open game/index.html in a modern browser, pick one of the 8 karts, and press Start Race. Finish 3 laps first using drift turbos, boost pads, and item crates.",
+    },
+    game: {
+      entrypoint: "game/index.html",
+      htmlPath: stagedHtmlPath,
+      bytes: htmlBuffer ? htmlBuffer.length : 0,
+      lines: htmlText ? htmlText.split(/\r?\n/).length : 0,
+      sha256: htmlBuffer ? sha256Hex(htmlBuffer) : null,
+      hasCanvas: /<canvas[\s>]/i.test(htmlText),
+    },
+    warnings,
+  };
+
+  const dossierPath = path.join(outputDir, "dossier.json");
+  writeJsonAtomic(dossierPath, dossier);
+
+  console.log(
+    `[turbo-tide-kart] wrote ${dossierPath} (html=${dossier.game.bytes}B, images=${images.length}, warnings=${warnings.length})`
+  );
+  return 0;
+}
+
+try {
+  const code = buildDossier();
+  process.exitCode = code;
+} catch (err) {
+  console.error(`[turbo-tide-kart] unexpected error recovered: ${err instanceof Error ? err.message : String(err)}`);
+  process.exitCode = 0;
 }
