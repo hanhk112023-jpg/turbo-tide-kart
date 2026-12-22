@@ -48,3 +48,7 @@ MAKEFUN_OUTPUT_DIR=./out node main.ts
 ```
 
 When `MAKEFUN_OUTPUT_DIR` is omitted, `main.ts` writes to `/output` (falling back to `./output` if `/output` is not writable). It outputs `dossier.json` with `schema`, `cover`, `images`, and `text` keys along with the staged `game/index.html` and any copied images, exiting with code `0`.
+
+[![make.fun · best-kart-racer-game-20261222-1600](https://make.fun/badge/best-kart-racer-game-20261222-1600.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600?utm_source=github&utm_medium=readme&utm_campaign=best-kart-racer-game-20261222-1600)
+[![rank](https://make.fun/badge/best-kart-racer-game-20261222-1600/hanhk112023-jpg/turbo-tide-kart/rank.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-kart-racer-game-20261222-1600)
+[![reward](https://make.fun/badge/best-kart-racer-game-20261222-1600/hanhk112023-jpg/turbo-tide-kart/reward.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600?utm_source=github&utm_medium=readme&utm_campaign=best-kart-racer-game-20261222-1600)
